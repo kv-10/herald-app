@@ -160,7 +160,9 @@ const HR_ACK_KEY = 'herald_portal_ack';
 let hrRun = null;          // latest full status of the run being shown
 let hrActive = null;       // summary of a live run (any store), or null
 let hrRecent = [];         // last runs (summary)
-let hrTimer = null, hrTick = null, hrPanelOpen = false, hrLogCount = 0, hrStopping = false;
+let hrTimer = null, hrTick = null, hrPanelOpen = false, hrLogLast = null, hrStopping = false;
+const HR_LOG_MAX_ROWS = 600;
+const hrLogKey = l => (l && l.t || '') + '|' + (l && l.msg || '');
 let hrGroups = [], hrSel = {}, hrShowOlder = false;
 let hrSheetCtx = null, hrPin = '';
 
@@ -287,14 +289,23 @@ function hrRenderPanel() {
   const log = s.log || [];
   const wrap = $('hpLog');
   const atBottom = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 40;
-  if (log.length < hrLogCount || wrap.dataset.run != s.runId) { wrap.innerHTML = ''; hrLogCount = 0; wrap.dataset.run = s.runId; }
-  log.slice(hrLogCount).forEach(l => {
+  // The runner keeps only the last 400 entries, so the length stops growing: track the last entry shown
+  // (t + msg) and append only what comes after it. If it has scrolled out of the feed, rebuild from the current log.
+  if (wrap.dataset.run != s.runId) { wrap.innerHTML = ''; hrLogLast = null; wrap.dataset.run = s.runId; }
+  let from = 0;
+  if (hrLogLast !== null) {
+    let i = log.length - 1;
+    while (i >= 0 && hrLogKey(log[i]) !== hrLogLast) i--;
+    if (i >= 0) from = i + 1; else wrap.innerHTML = '';
+  }
+  log.slice(from).forEach(l => {
     const d = document.createElement('div');
-    d.className = 'hp-line ' + (l.kind || 'step');
-    d.textContent = l.msg;
+    d.className = 'hp-line ' + ((l && l.kind) || 'step');
+    d.textContent = (l && l.msg) || '';
     wrap.appendChild(d);
   });
-  hrLogCount = log.length;
+  if (log.length) hrLogLast = hrLogKey(log[log.length - 1]);
+  while (wrap.childElementCount > HR_LOG_MAX_ROWS) wrap.firstElementChild.remove();
   if (atBottom || live) wrap.scrollTop = wrap.scrollHeight;
 
   // Items that need a manual look (after it's finished)
@@ -441,6 +452,20 @@ async function hrDoStop() {
 
 // ── Send to Portal screen ──
 function hrOpenPortal() { goTo('s-portal'); hrLoadOrders(); hrRefresh(); }
+// Only <Operator>_<Store>_<YYYY-MM-DD>.json (skips sentinels, catalog files, junk); a filename uploaded more
+// than once is shown once, newest by the list's `date`. Self-contained so the module doesn't depend on index.html.
+function hrOrderFiles(files) {
+  const re = /^([A-Za-z]+)_([A-Za-z0-9]+(?:_[A-Za-z0-9]+)*)_(\d{4})-(\d{2})-(\d{2})\.json$/;
+  const ok = n => {
+    const m = re.exec(String(n || '')); if (!m || m[1] === 'CATALOG') return false;
+    const d = new Date(Date.UTC(+m[3], +m[4] - 1, +m[5]));
+    return d.getUTCFullYear() === +m[3] && d.getUTCMonth() === +m[4] - 1 && d.getUTCDate() === +m[5];
+  };
+  const t = f => { const x = Date.parse(f && f.date); return isNaN(x) ? -Infinity : x; };
+  const best = new Map();
+  (Array.isArray(files) ? files : []).forEach(f => { if (f && ok(f.name) && (!best.has(f.name) || t(f) > t(best.get(f.name)))) best.set(f.name, f); });
+  return [...best.values()];
+}
 function hrParseName(name) {
   const parts = name.replace('.json', '').split('_');
   const storeRaw = parts.slice(1, parts.length - 1).join('_');
@@ -481,7 +506,7 @@ async function hrLoadOrders() {
   try {
     const [res] = await Promise.all([fetch(APPS_SCRIPT_URL + '?action=list').then(r => r.json()), hrApi('/api/status').then(r => { if (r.ok && Array.isArray(r.data)) hrRecent = r.data; }).catch(() => {})]);
     if (!res.success) throw new Error('Drive error');
-    const files = (res.files || []).filter(f => f.name.endsWith('.json') && !f.name.startsWith('CATALOG_'));
+    const files = hrOrderFiles(res.files);
     hrGroups = hrGroup(files);
     hrRenderGroups();
     hrBackfill(hrGroups.slice(0, 4));
@@ -501,7 +526,7 @@ function hrGroupCard(g, gi) {
   return `<div class="hr-group ${sent ? 'sent' : ''}" id="hrg-${gi}">
     <div class="hr-g-head"><div><div class="hr-g-store">${hrEsc(g.store)}</div>
       <div class="hr-g-sub" id="hrg-sub-${gi}">#${HR_STORE_NUMS[g.store] || ''} · ${hrDateLabel(g)}${g.total != null ? ' · ' + g.total + ' items' : ''}</div></div>
-      ${sent ? `<span class="hr-g-badge">Sent ✓ ${sent.finishedAt ? new Date(sent.finishedAt).toLocaleDateString('en-CA', { month:'short', day:'numeric' }) : ''}</span>` : ''}</div>
+      ${sent ? `<span class="hr-g-badge">Sent ✓ ${sent.finishedAt && !isNaN(Date.parse(sent.finishedAt)) ? new Date(sent.finishedAt).toLocaleDateString('en-CA', { month:'short', day:'numeric' }) : ''}</span>` : ''}</div>
     ${rows}
     <button class="hr-g-send" data-gi="${gi}" onclick="hrConfirm(${gi})" ${hrActive || !sel ? 'disabled' : ''}>${label}</button>
   </div>`;
@@ -548,7 +573,7 @@ function hrConfirm(gi) {
       ${chosen.map(o => `<div class="hs-row"><span>${hrEsc(o.operator === 'Nipun' ? 'Papa' : o.operator === 'Shruti' ? 'Mumma' : o.operator)} · ${fmtDate(o.dateStr)}</span><b>${o.itemCount != null ? o.itemCount + ' items' : ''}</b></div>`).join('')}
       ${total != null ? `<div class="hs-row" style="border-top:1px solid var(--border);margin-top:4px;padding-top:8px"><span>Total to enter</span><b>${total} items</b></div>` : ''}
     </div>
-    ${sent ? `<div class="hs-note" style="color:var(--red);font-weight:700">These orders were already sent on ${new Date(sent.finishedAt).toLocaleString('en-CA', { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' })}. Sending again will clear the portal and enter them again.</div>` : ''}
+    ${sent ? `<div class="hs-note" style="color:var(--red);font-weight:700">These orders were already sent${sent.finishedAt && !isNaN(Date.parse(sent.finishedAt)) ? ' on ' + new Date(sent.finishedAt).toLocaleString('en-CA', { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' }) : ''}. Sending again will clear the portal and enter them again.</div>` : ''}
     <div class="hs-note">It first clears what's already in the portal for this store, then enters the order. The report email with the PDF is sent when it's done. Enter the PIN to start.</div>
     ${hrPinHtml(sent ? 'Send again' : 'Send to Portal', `hrSend(${gi}, ${sent ? 'true' : 'false'})`)}`);
 }

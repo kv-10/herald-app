@@ -3,6 +3,22 @@
 Newest entry on top. Format and rules: `kv-10/herald-runner/HANDOFF.md` §0. Engineers: Claude, Codex. Owner: Ketan.
 The shared Forest Petal aesthetic is on main and beta. Send to Portal remains beta-only.
 
+## 2026-12-18 18:15 ET — Claude — v3.2.1: clean order lists, live log past 400 lines, keypad haptics
+- Branch / commit: beta (this commit)
+- What:
+  - `index.html` (identical on main and beta):
+    - Past orders (`renderHistCloud`): new `orderFiles()` keeps only `<Operator>_<Store>_<YYYY-MM-DD>.json` with a real date. That skips sentinels like `__i245_sentinel.json`, `CATALOG_*` and junk. A filename uploaded twice shows once, the newest by the list's `date`.
+    - `fmtDate()` never returns "Invalid Date". A non-ISO or bad value falls back to the raw text, which also fixes local history rows saved as "Wed, Dec 16, 2026".
+    - `haptic()`: on every press in `#numpadMain` and `.overlay-numpad` (capture-phase click listener). It uses `navigator.vibrate(10)` where supported (Android). Elsewhere it clicks the label of a hidden off-screen `<input type="checkbox" switch>`, which gives the system haptic on iOS 18+ and does nothing on older iOS. Wrapped in try/catch, with no effect on typing.
+  - `beta/portal-module.html`:
+    - Send to Portal list uses the same filename filter and newest-duplicate rule (`hrOrderFiles`, self-contained).
+    - Live log: `hrLogCount` replaced by `hrLogLast` (last rendered entry's `t|msg`). Each render finds that entry in the feed (searching from the end) and appends only what follows. If it has dropped out of the feed, the log is rebuilt from the current feed. The DOM is capped at 600 rows. Auto-scroll is unchanged (`atBottom || live`).
+    - The "already sent on …" and "Sent ✓" dates are skipped when `finishedAt` is missing or bad.
+  - `version.json`: v3.2.1.
+- Why: Drive now lists up to 200 files, including a sentinel and re-uploads, so lists showed junk, duplicates and "Invalid Date". The runner caps `status.log` at 400 (`run.mjs .slice(-400)`), so `log.slice(hrLogCount)` stopped appending once the length plateaued, and the live log froze at ~400 lines. Haptics were requested by Ketan.
+- Effect: Local Playwright test (Edge, 390×844, production build, all network faked, no real runs, portal not touched): both lists show only valid, deduped files with no "Invalid Date". A 600-entry feed capped at 400 renders all 600 lines in order, with no gaps or duplicates, and stays scrolled to the bottom. Beyond 600 rows the oldest rows are dropped. A feed gap triggers a rebuild. vibrate(10) fires on both keypads. The iOS fallback toggles the hidden switch, the key still types, and 200 presses take ~2 ms. No page errors. The same test on the old module freezes at 400 rows and lists the sentinel and duplicates.
+- Risks / follow-ups: The iOS switch haptic is an undocumented WebKit behaviour. If Apple changes it, the effect is just no haptic. The Apps Script was not touched.
+
 ## 2026-09-25 21:59 ET — Codex — Clean up colon replacement copy
 - Branch / commit: beta (this commit)
 - What: `index.html`: missing catalog prices/brand/size fallback to n/a, sentence punctuation in entry/catalog/startup, cleaner email subject separators. `version.json` and APP_VERSION prepared as v3.1.2. Beta also updates `beta/portal-module.html` status, confirmation, issue and error copy and `beta/build.mjs` asset version.
