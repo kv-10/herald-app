@@ -29,8 +29,8 @@ patch('<!-- herald-portal-entry -->', '<button class="hr-home-send" id="hrHomeBt
 // The Send to Portal module is taken from the beta branch at a pinned commit and checked by SHA-256,
 // so the live app gets exactly the tested file. To ship a new module version: update both constants.
 // (If portal/portal-module.html exists in this branch it is used instead, e.g. once it's vendored in with git.)
-const MODULE_COMMIT = '042dab62012d774091c8b71ed83ecde2e944f2ec';
-const MODULE_SHA256 = '7b806f286a80d8530603d64f30eb2a507ca82870919cce24424a169b789d5549';
+const MODULE_COMMIT = '27ffd2e0b40b141366c0b39a9426b01721e946f5';
+const MODULE_SHA256 = '2a2321ffe7355233a9b2996b3849204fe132c65f8d3f8c36ef72d6ef7c7e3c8e';
 let mod;
 if (fs.existsSync('portal/portal-module.html')) mod = fs.readFileSync('portal/portal-module.html', 'utf8');
 else {

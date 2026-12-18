@@ -1194,6 +1194,30 @@ function selectStore(name) {
   goTo('s-entry');
 }
 
+// ── HAPTICS ── light tick on every keypad press. Android: navigator.vibrate. iOS 18+: clicking the label of a
+// hidden <input type="checkbox" switch> gives a system haptic (only from inside a user tap). Never throws.
+let _hapticLbl = null;
+function haptic() {
+  try {
+    if (typeof navigator.vibrate === 'function') { navigator.vibrate(10); return; }
+    if (!_hapticLbl) {
+      const lbl = document.createElement('label');
+      lbl.setAttribute('aria-hidden', 'true');
+      lbl.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.setAttribute('switch', ''); cb.tabIndex = -1;
+      lbl.appendChild(cb); document.body.appendChild(lbl);
+      _hapticLbl = lbl;
+    }
+    _hapticLbl.click();
+  } catch (e) {}
+}
+function _hapticKeys(el) {
+  if (el) el.addEventListener('click', e => { if (e.target.closest && e.target.closest('button')) haptic(); }, true);
+}
+_hapticKeys(document.getElementById('numpadMain'));
+_hapticKeys(document.querySelector('.overlay-numpad'));
+
 // ── ENTRY KEYPAD ──
 function kp(d) {
   if (capsOn && kbdMode === "abc" && d.length === 1 && d.match(/[a-zA-Z]/)) d = d.toUpperCase();
@@ -1495,8 +1519,28 @@ function saveOverlayEdit() {
 // ── HISTORY ──
 function fmtDate(isoStr) {
   if (!isoStr) return '';
-  const d = new Date(isoStr + 'T12:00:00');
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(isoStr) ? new Date(isoStr + 'T12:00:00') : new Date(isoStr);
+  if (isNaN(d)) return String(isoStr);   // never show "Invalid Date"
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+// Drive order files: keep only <Operator>_<Store>_<YYYY-MM-DD>.json (skips sentinels, catalog files, junk),
+// and show a filename uploaded more than once only once (newest by the list's `date`).
+const ORDER_FILE_RE = /^([A-Za-z]+)_([A-Za-z0-9]+(?:_[A-Za-z0-9]+)*)_(\d{4})-(\d{2})-(\d{2})\.json$/;
+function isOrderFileName(name) {
+  const m = ORDER_FILE_RE.exec(String(name || ''));
+  if (!m || m[1] === 'CATALOG') return false;
+  const d = new Date(Date.UTC(+m[3], +m[4] - 1, +m[5]));
+  return d.getUTCFullYear() === +m[3] && d.getUTCMonth() === +m[4] - 1 && d.getUTCDate() === +m[5];
+}
+function orderFiles(files) {
+  const t = f => { const x = Date.parse(f && f.date); return isNaN(x) ? -Infinity : x; };
+  const best = new Map();
+  (Array.isArray(files) ? files : []).forEach(f => {
+    if (!f || !isOrderFileName(f.name)) return;
+    const cur = best.get(f.name);
+    if (!cur || t(f) > t(cur)) best.set(f.name, f);
+  });
+  return [...best.values()];
 }
 let _localStoreFilter = null;
 let _cloudStoreFilter = null;
@@ -1548,7 +1592,7 @@ async function renderHistCloud() {
     const res = await fetch(APPS_SCRIPT_URL + '?action=list');
     const data = await res.json();
     if (!data.success) throw new Error('Drive error');
-    _cloudOrders = data.files.map(f => {
+    _cloudOrders = orderFiles(data.files).map(f => {
       const parts = f.name.replace('.json','').split('_');
       const date = parts[parts.length-1];
       const storeRaw = parts.slice(1, parts.length-1).join(' ');
